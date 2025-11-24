@@ -1,0 +1,172 @@
+//设计一个界面，支持用户选择目录和拖拽目录，当点击按钮时候，遍历整个文件夹下的文件，包括子文件，然后在文件中搜索字符串Esafenet，如果找到此字符串，则将此文件的绝对路径加入到界面的控件里
+// 增加一个日志输出控件，用来输出搜索文件路径等信息
+// 增加一个文本框，用来输入搜索的字符串，支持搜索十六进制的字节数据
+// 增加复选框，分别处理是否为宽字符串和是否使用正则匹配
+import win.ui;
+import fsys.dlg;
+import fsys;
+/*DSG{{*/
+var winform = win.form(text="字符串搜索器";right=800;bottom=600;max=false)
+winform.add(
+btnBrowse={cls="button";text="浏览";left=610;top=20;right=680;bottom=50;z=2};
+btnSearch={cls="button";text="开始搜索";left=690;top=20;right=780;bottom=50;z=3};
+checkHex={cls="checkbox";text="十六进制";left=210;top=65;right=300;bottom=85;z=8};
+editLog={cls="edit";left=20;top=100;right=780;bottom=240;edge=1;multiline=1;readonly=1;vscroll=1;z=4};
+editPath={cls="edit";text="请选择或拖拽目录";left=20;top=20;right=600;bottom=50;edge=1;z=1};
+editSearchText={cls="edit";text="Esafenet";left=20;top=60;right=200;bottom=90;edge=1;z=6};
+listbox={cls="listbox";left=20;top=250;right=780;bottom=580;edge=1;items={};multiline=1;vscroll=1;z=5};
+staticLabel={cls="static";text="搜索内容：";left=20;top=65;right=100;bottom=85;transparent=1;z=7}
+)
+/*}}*/
+
+// 支持拖拽目录
+winform.onDropFiles = function(files){
+	if(#files > 0){
+		var path = files[1];
+		if(fsys.isDir(path)){
+			winform.editPath.text = path;
+			winform.editLog.print("已选择目录：" + path);
+		}
+	}
+}
+
+// 浏览目录
+winform.btnBrowse.oncommand = function(id,event){
+	
+	var dir = fsys.dlg.openDir(winform.editPath.text,winform,"选择搜索目录");
+	if(dir){
+		winform.editPath.text = dir;
+		winform.editLog.print("已选择目录：" + dir);
+	}
+}
+
+winform.add(
+checkWide={cls="checkbox";text="宽字符串";left=310;top=65;right=400;bottom=85;z=9};
+checkRegex={cls="checkbox";text="正则匹配";left=410;top=65;right=500;bottom=85;z=10}
+)
+
+// 搜索文件
+winform.btnSearch.oncommand = function(id,event){
+	winform.listbox.clear();
+	winform.editLog.text = "";
+	
+	var searchDir = winform.editPath.text;
+	if(!fsys.isDir(searchDir)){
+		winform.msgboxErr("请选择有效的目录！");
+		return;
+	}
+	
+	var searchText = winform.editSearchText.text;
+	if(!#searchText){
+		winform.msgboxErr("请输入搜索内容！");
+		return;
+	}
+	
+	var isHex = winform.checkHex.checked;
+	var isWide = winform.checkWide.checked;
+	var isRegex = winform.checkRegex.checked;
+	var searchBytes;
+	
+	if(isHex){
+		searchText = string.replace(searchText,"[\s\-]","");
+		if(!string.match(searchText,"^[0-9A-Fa-f]+$")){
+			winform.msgboxErr("十六进制格式错误！请输入有效的十六进制字符");
+			return;
+		}
+		
+		if(#searchText % 2 != 0){
+			winform.msgboxErr("十六进制字符数必须是偶数！");
+			return;
+		}
+		
+		searchBytes = string.unhex(searchText);
+		winform.editLog.print("搜索十六进制：" + searchText);
+	}
+	else if(isWide){
+		// 将searchText转为宽字符串
+		searchBytes = string.toUtf16(searchText);
+		winform.editLog.print("搜索宽字符串：" + searchText);
+	}
+	else{
+		searchBytes = searchText;
+		winform.editLog.print("搜索文本：" + searchText);
+	}
+	
+	winform.btnSearch.disabledText = {"✶";"✸";"✹";"✺";"✹";"✷"};
+	winform.editLog.print("开始搜索目录：" + searchDir);
+
+	thread.invoke(
+		function(winform,searchDir,searchBytes,isHex,isWide,isRegex){
+			import fsys;
+			
+			var count = 0;
+			var fileCount = 0;
+			
+			winform.editLog.print("正在遍历文件...");
+			
+			fsys.enum(searchDir, "*.*", 
+				function(dir,file,path,findData){
+					if(file){
+						fileCount++;
+						if(fileCount % 100 == 0){
+							winform.editLog.print("已检查 " + fileCount + " 个文件...");
+						}
+						
+						if(fsys.isFile(path)){
+							try{
+								var content = string.load(path);
+								if(content){
+									var found = false;
+									var bg,ed;
+									
+									if(isRegex){
+										// 正则匹配
+										bg,ed = string.find(content,searchBytes);
+										if(bg){
+											found = true;
+										}
+									}
+									else if(isWide){
+										// 宽字符串搜索
+										var wideContent = content ++ '\0'#;
+										bg,ed = string.find(wideContent,searchBytes,1,true);
+										if(bg){
+											found = true;
+										}
+									}
+									else{
+										// 普通搜索
+										bg,ed = string.find(content,searchBytes,1,true);
+										if(bg){
+											found = true;
+										}
+									}
+									
+									if(found){
+										winform.listbox.add(path);
+										winform.editLog.print("找到匹配文件：" + path);
+										count++;
+									}
+								}
+							}
+							catch(e){
+								// 忽略无法读取的文件
+								winform.editLog.print("发生错误："+e);
+							}
+						}
+					}
+				},
+				true
+			);
+			
+			winform.btnSearch.disabledText = null;
+			var searchType = isHex ? "十六进制" : (isWide ? "宽字符串" : (isRegex ? "正则" : "文本"));
+			winform.editLog.print("搜索完成！共检查 " + fileCount + " 个文件，找到 " + count + " 个包含搜索内容的文件");
+			winform.msgbox("搜索完成，找到 " + count + " 个包含搜索内容的文件");
+			
+		},winform,searchDir,searchBytes,isHex,isWide,isRegex
+	);
+}
+
+winform.show();
+win.loopMessage();
